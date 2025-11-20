@@ -22,6 +22,16 @@ public:
     static CloudWiFiSetupRK &instance();
 
     /**
+     * @brief Sets the name of the function used to control setup. Default: "WiFiSetup".
+     * 
+     * @param s String to use. Must be a valid function name (length and character set restrictions).
+     * @return CloudWiFiSetupRK& 
+     * 
+     * Must call this before setup!
+     */
+    CloudWiFiSetupRK &withFunctionName(const char *s) { functionName = s; return *this; };
+
+    /**
      * @brief Perform setup operations; call this from global application setup()
      * 
      * You typically use CloudWiFiSetupRK::instance().setup();
@@ -66,6 +76,83 @@ public:
      */
     void unlock() const { os_mutex_recursive_unlock(mutex); };
 
+    // int WiFiCredentialsFromVariant()
+
+    /**
+     * @brief Convert a string representation of a security type to a SecurityType
+     * 
+     * @param str 
+     * @return SecurityType 
+     * 
+     * Strings are: UNSEC, WEP, WPA, WPA2, WPA_ENTERPRISE, WPA2_ENTERPRISE, WPA3.
+     * Not all security types are supported on all device platforms.
+     */
+    static SecurityType securityTypeFromString(const char *str);
+
+    /**
+     * @brief Convert a SecurityType to a string
+     * 
+     * @param securityType 
+     * @return const char* 
+     * 
+     * Strings are: UNSEC, WEP, WPA, WPA2, WPA_ENTERPRISE, WPA2_ENTERPRISE, WPA3.
+     * Not all security types are supported on all device platforms.
+     */
+    static const char *stringFromSecurityType(SecurityType securityType);
+
+    static const char *stringFromWLanSecurityType(WLanSecurityType securityType);
+
+    /**
+     * @brief Converts a string to a WLanSecurityCipher value.
+     * 
+     * @param str 
+     * @return WLanSecurityCipher 
+     * 
+     * The string mapping is:
+     * 
+     * | Constant             | String     |
+     * | :------------------- | :--------- |
+     * | WLAN_CIPHER_NOT_SET  | "NOT_SET"  |
+     * | WLAN_CIPHER_AES      | "AES"      |
+     * | WLAN_CIPHER_TKIP     | "TKIP"     |     
+     * | WLAN_CIPHER_AES_TKIP | "AES_TKIP" |
+     */
+    static WLanSecurityCipher securityCipherFromString(const char *str);
+
+
+    /**
+     * @brief Convert a WLanSecurityCipher to a string
+     * 
+     * @param cipher 
+     * @return const char* 
+     * 
+     * The string mapping is:
+     * 
+     * | Constant             | String     |
+     * | :------------------- | :--------- |
+     * | WLAN_CIPHER_NOT_SET  | "NOT_SET"  |
+     * | WLAN_CIPHER_AES      | "AES"      |
+     * | WLAN_CIPHER_TKIP     | "TKIP"     |     
+     * | WLAN_CIPHER_AES_TKIP | "AES_TKIP" |
+     */
+    static const char *stringFromSecurityCipher(WLanSecurityCipher cipher);
+
+    /**
+     * @brief Fills in a WiFiCredentials object from values in a JSON object
+     * 
+     * @param dst 
+     * @param json 
+     */
+    static void WiFiCredentialsFromVariant(WiFiCredentials &dst, const Variant &json);
+
+
+    /**
+     * @brief 
+     * 
+     * @param src 
+     * @return Variant 
+     */
+    static Variant variantFromWiFiAccessPoint(const WiFiAccessPoint &src);
 
 protected:
     /**
@@ -91,6 +178,14 @@ protected:
     CloudWiFiSetupRK& operator=(const CloudWiFiSetupRK&) = delete;
 
     /**
+     * @brief Function call handler. Registered during setup() with name in functionName.
+     * 
+     * @param cmd 
+     * @return int 
+     */
+    int functionHandler(String cmd);
+
+    /**
      * @brief Worker thread function
      * 
      * This method is called to perform operations in the worker thread.
@@ -112,6 +207,11 @@ protected:
      * This is initialized in setup() so make sure you call the setup() method from the global application setup.
      */
     Thread *thread = 0;
+
+    /**
+     * @brief Name of the function to use for control. Set using withFunctionName().
+     */
+    String functionName = "WiFiSetup";
 
     /**
      * @brief Singleton instance of this class
