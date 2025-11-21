@@ -14,6 +14,11 @@
  */
 class CloudWiFiSetupRK {
 public:
+    struct EventSuffixAndData {
+        String eventNameSuffix;
+        Variant eventData;
+    };
+
     /**
      * @brief Gets the singleton instance of this class, allocating it if necessary
      * 
@@ -37,6 +42,18 @@ public:
      * You typically use CloudWiFiSetupRK::instance().setup();
      */
     void setup();
+
+    /**
+     * @brief Enqueue amd event to be published from the worker thread
+     * 
+     * @param eventNameSuffix 
+     * @param eventData 
+     * 
+     * The dequeueing code takes care of waiting to be cloud connected, rate limiting, etc.
+     * so you can just call this and forget about it. The queue is cleared on reset; it is
+     * not persistent.
+     */
+    void queueToPublish(const char *eventNameSuffix, const Variant &eventData);
 
     /**
      * @brief Locks the mutex that protects shared resources
@@ -141,9 +158,9 @@ public:
      * @brief Fills in a WiFiCredentials object from values in a JSON object
      * 
      * @param dst 
-     * @param json 
+     * @param src 
      */
-    static void WiFiCredentialsFromVariant(WiFiCredentials &dst, const Variant &json);
+    static void wiFiCredentialsFromVariant(WiFiCredentials &dst, const Variant &src);
 
 
     /**
@@ -153,6 +170,10 @@ public:
      * @return Variant 
      */
     static Variant variantFromWiFiAccessPoint(const WiFiAccessPoint &src);
+
+
+    static void networkInterfaceConfigFromVariant(NetworkInterfaceConfig &dst, const Variant &src);
+
 
 protected:
     /**
@@ -176,6 +197,18 @@ protected:
      * This class is a singleton and cannot be copied
      */
     CloudWiFiSetupRK& operator=(const CloudWiFiSetupRK&) = delete;
+
+    /**
+     * @brief State machine handler when idle
+     */
+    void statePublishIdle();
+
+    void statePublishWaitReady();
+
+    void statePublishWaitPublished();
+
+    void statePublishWaitRetry();
+
 
     /**
      * @brief Function call handler. Registered during setup() with name in functionName.
@@ -202,11 +235,39 @@ protected:
     mutable os_mutex_t mutex = 0;
 
     /**
+     * @brief Queue of data to publish
+     */
+    Vector<EventSuffixAndData> toPublish;
+
+    /**
      * @brief Worker thread instance class
      * 
      * This is initialized in setup() so make sure you call the setup() method from the global application setup.
      */
     Thread *thread = 0;
+
+    /**
+     * @brief This string is inserted at the beginning of the event name
+     * 
+     * It is initialized in setup to be if it is an empty string. You can override it by setting it prior to setup.
+     * :DEVICE_ID/wifiSetup/
+     */
+    String eventPrefix;
+
+    /**
+     * @brief Event to publish
+     * 
+     */
+    CloudEvent event;
+
+    bool lastWiFiReady = false;
+
+    /**
+     * @brief State handler function for publishing data, serviced from worker thread
+     */
+    std::function<void(CloudWiFiSetupRK&)> publishStateHandler = &CloudWiFiSetupRK::statePublishIdle;
+
+    unsigned long publishStateTime = 0;
 
     /**
      * @brief Name of the function to use for control. Set using withFunctionName().

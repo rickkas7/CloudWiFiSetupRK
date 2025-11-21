@@ -2,6 +2,8 @@
 
 CloudWiFiSetupRK *CloudWiFiSetupRK::_instance;
 
+static Logger _log("app.wifiSetup");
+
 // [static]
 CloudWiFiSetupRK &CloudWiFiSetupRK::instance() {
     if (!_instance) {
@@ -19,10 +21,23 @@ CloudWiFiSetupRK::~CloudWiFiSetupRK() {
 void CloudWiFiSetupRK::setup() {
     os_mutex_recursive_create(&mutex);
 
+    if (eventPrefix.length() == 0) {
+        eventPrefix = System.deviceID() + String("/wifiSetup/");
+    }
+
     thread = new Thread("CloudWiFiSetupRK", [this]() { return threadFunction(); }, OS_THREAD_PRIORITY_DEFAULT, 3072);
 
     Particle.function(functionName, &CloudWiFiSetupRK::functionHandler, this);
 }
+
+void CloudWiFiSetupRK::queueToPublish(const char *eventNameSuffix, const Variant &eventData) {
+    EventSuffixAndData eventSuffixAndData;
+
+    eventSuffixAndData.eventNameSuffix = eventNameSuffix;
+    eventSuffixAndData.eventData = eventData;
+    toPublish.append(eventSuffixAndData);
+}
+
 
  // [static]
 
@@ -189,27 +204,27 @@ const char *CloudWiFiSetupRK::stringFromSecurityCipher(WLanSecurityCipher cipher
 
 
 // [static]
-void CloudWiFiSetupRK::WiFiCredentialsFromVariant(WiFiCredentials &dst, const Variant &json) {
-    if (json.has("security")) {
-        dst.setSecurity(securityTypeFromString(json.get("security").toString()));
+void CloudWiFiSetupRK::wiFiCredentialsFromVariant(WiFiCredentials &dst, const Variant &src) {
+    if (src.has("security")) {
+        dst.setSecurity(securityTypeFromString(src.get("security").toString()));
     }
-    if (json.has("ssid")) {
-        dst.setSsid(json.get("ssid").toString());
+    if (src.has("ssid")) {
+        dst.setSsid(src.get("ssid").toString());
     }
-    if (json.has("cipher")) {
-        dst.setCipher(securityCipherFromString(json.get("cipher").toString()));
+    if (src.has("cipher")) {
+        dst.setCipher(securityCipherFromString(src.get("cipher").toString()));
     }
-    if (json.has("password")) {
-        dst.setSsid(json.get("password").toString());
+    if (src.has("password")) {
+        dst.setSsid(src.get("password").toString());
     }
-    if (json.has("channel")) {
-        dst.setChannel(json.get("password").toInt());
+    if (src.has("channel")) {
+        dst.setChannel(src.get("password").toInt());
     }
-    if (json.has("hidden")) {
-        dst.setHidden(json.get("hidden").toBool());
+    if (src.has("hidden")) {
+        dst.setHidden(src.get("hidden").toBool());
     }
-    if (json.has("validate")) {
-        dst.setValidate(json.get("validate").toBool());
+    if (src.has("validate")) {
+        dst.setValidate(src.get("validate").toBool());
     }
     
 
@@ -223,17 +238,25 @@ Variant CloudWiFiSetupRK::variantFromWiFiAccessPoint(const WiFiAccessPoint &src)
 
     result.set("ssid", src.ssid);
     
-    char bssid[16];
+    char bssid[20];
     snprintf(bssid, sizeof(bssid) - 1, "%02x:%02x:%02x:%02x:%02x:%02x", src.bssid[0], src.bssid[1], src.bssid[2], src.bssid[3], src.bssid[4], src.bssid[5]);
     result.set("bssid", bssid);
 
-    result.set("security", stringFromWLanSecurityType(src.security));
+    if (src.security != WLAN_SEC_NOT_SET) {
+        result.set("security", stringFromWLanSecurityType(src.security));
+    } 
 
-    result.set("cipher", stringFromSecurityCipher(src.cipher));
+    if (src.cipher != WLAN_CIPHER_NOT_SET) {
+        result.set("cipher", stringFromSecurityCipher(src.cipher));
+    }
 
-    result.set("channel", src.channel);
+    if (src.channel != 0) {
+        result.set("channel", src.channel);
+    }
 
-    result.set("rssi", src.rssi);
+    if (src.rssi != 0) {
+        result.set("rssi", src.rssi);
+    }
 
     if (src.maxDataRate != 0) {
         result.set("maxDataRate", src.maxDataRate);
@@ -242,34 +265,213 @@ Variant CloudWiFiSetupRK::variantFromWiFiAccessPoint(const WiFiAccessPoint &src)
     return result;
 }
 
+// [static]
+void CloudWiFiSetupRK::networkInterfaceConfigFromVariant(NetworkInterfaceConfig &dst, const Variant &src) {
+    // TODO: Implement this for setting static IP support
+}
+
 
 os_thread_return_t CloudWiFiSetupRK::threadFunction(void) {
     while(true) {
         // Put your code to run in the worker thread here
+        publishStateHandler(*this);
+        
+        // Monitor the state of Wi-Fi ready
+        if (WiFi.ready()) {
+            if (!lastWiFiReady) {
+                lastWiFiReady = true;
+
+                // Transitioned to ready
+            }
+        }
+        else {
+            if (lastWiFiReady) {
+                lastWiFiReady = false;
+
+                // Transitioned to not ready
+            }
+        }
+
         delay(1);
     }
 }
 
+//
+// state handlers
+//
+void CloudWiFiSetupRK::statePublishIdle() {
+    if (!Particle.connected()) {
+        return;
+    }
+
+    EventSuffixAndData eventSuffixAndData;
+
+    WITH_LOCK(*this) {
+        if (toPublish.isEmpty()) {
+            // Nothing to publish
+            return;
+        }
+        eventSuffixAndData = toPublish.first();
+    }
+    
+    // Prepare CloudEvent for sending
+    event.name(eventPrefix + eventSuffixAndData.eventNameSuffix);
+    event.data(eventSuffixAndData.eventData);
+
+    _log.trace("publishing %s", event.name());
+
+    publishStateHandler = &CloudWiFiSetupRK::statePublishWaitReady;
+}
+
+void CloudWiFiSetupRK::statePublishWaitReady() {
+
+    if (!Particle.connected()) {
+        // Not cloud connected, wait until connected
+        return;
+    }
+    if (!CloudEvent::canPublish(event.size())) {
+        // Rate limited
+        return;
+    }
+    if (!Particle.publish(event)) {
+        // TODO: Possibly should discard queue element here instead
+        _log.error("published failed immediately, wait and retry");
+        publishStateHandler = &CloudWiFiSetupRK::statePublishWaitRetry;
+        publishStateTime = millis();
+        return;
+    }
+
+    publishStateHandler = &CloudWiFiSetupRK::statePublishWaitPublished;
+
+}
+
+
+void CloudWiFiSetupRK::statePublishWaitPublished() {
+
+    if (event.isSent()) {
+        _log.trace("publish succeeded");
+        event.clear();
+
+        WITH_LOCK(*this) {
+            // Remove the event since it was published
+            if (!toPublish.isEmpty()) {
+                toPublish.takeFirst();
+            }
+        }
+
+        publishStateHandler = &CloudWiFiSetupRK::statePublishIdle;
+    }
+    else 
+    if (!event.isOk()) {
+        _log.info("publish failed error=%d", event.error());
+        event.clear();
+
+        publishStateHandler = &CloudWiFiSetupRK::statePublishWaitRetry;
+        publishStateTime = millis();
+    }
+}
+
+void CloudWiFiSetupRK::statePublishWaitRetry() {
+    if (millis() - publishStateTime >= 30000) {
+        // Done waiting, start over from beginning
+        publishStateHandler = &CloudWiFiSetupRK::statePublishIdle;
+        return;
+    }
+}
+
+
 int CloudWiFiSetupRK::functionHandler(String cmd) {
+    int result = SYSTEM_ERROR_NOT_SUPPORTED;
     Variant reqObj = Variant::fromJSON(cmd);
 
     String op = reqObj.get("op").toString();
-    if (op == "scan") { // Scan for networks
+    if (op == "wifiScan") { // Scan for networks
+        static size_t MAX_AP = 30;
 
+        WiFiAccessPoint *aps = new WiFiAccessPoint[MAX_AP];
+        if (aps) {
+            VariantArray array;
+
+            int count = WiFi.scan(aps, MAX_AP);
+            if (count > 0) {
+                for(int ii = 0; ii < count; ii++) {
+                    // Skip access points that don't have an SSID
+                    if (aps[ii].ssid[0] != 0) {
+                        array.append(variantFromWiFiAccessPoint(aps[ii]));
+                    }
+                }
+            }
+            queueToPublish("wifiScan", array);
+            result = SYSTEM_ERROR_NONE; // 0
+
+            delete[] aps;
+        }
+        else {
+            result = SYSTEM_ERROR_NO_MEMORY;
+        }
+        _log.trace("wifiScan result=%d", result);
     }
     else
-    if (op == "list") { // List current configurations
+    if (op == "getCredentials") { // List current configurations
+        static size_t MAX_AP = 10;
+
+        WiFiAccessPoint *aps = new WiFiAccessPoint[MAX_AP];
+        if (aps) {
+            VariantArray array;
+
+            int count = WiFi.getCredentials(aps, MAX_AP);
+            if (count > 0) {
+                for(int ii = 0; ii < count; ii++) {
+                    array.append(variantFromWiFiAccessPoint(aps[ii]));
+                }
+            }
+            queueToPublish("getCredentials", array);
+            result = SYSTEM_ERROR_NONE; // 0
+
+            delete[] aps;
+        }
+        else {
+            result = SYSTEM_ERROR_NO_MEMORY;
+        }
+        _log.trace("getCredentials result=%d", result);
     }
     else
-    if (op == "add") { // Add a network configuration
+    if (op == "setCredentials") { // Add a network configuration
+        const char *jsonKey = "credentials";
+        
+        if (reqObj.has(jsonKey)) {
+            WiFiCredentials credStruct;
+            Variant credVariant = reqObj.get(jsonKey);
+            wiFiCredentialsFromVariant(credStruct, credVariant);
+            bool bResult = WiFi.setCredentials(credStruct);
+            if (bResult) {
+                result = SYSTEM_ERROR_NONE; // 0
+            }
+            else {
+                result = SYSTEM_ERROR_UNKNOWN;
+            }
+        }
+        else {
+            result = SYSTEM_ERROR_INVALID_ARGUMENT;
+        }
+        _log.trace("setCredentials result=%d", result);
     }
     else
-    if (op == "remove") { // Remove a network configuration
+    if (op == "clearCredentials") { // Clear all network configurations
+        result = WiFi.clearCredentials();
+        _log.trace("clearCredentials result=%d", result);
     }
     else
-    if (op == "clear") { // Clear all network configurations
+    if (op == "end") { // Stop publishing events (also happens automatically after time)
+        result = SYSTEM_ERROR_NONE; // 0
+        _log.trace("end result=%d", result);
+    }
+    else
+    if (op == "wifiStatus") { // Publish current Wi-Fi status
+        result = SYSTEM_ERROR_NONE; // 0
+        _log.trace("wifiStatus result=%d", result);
     }
 
 
-    return 0;
+    return result;
 }

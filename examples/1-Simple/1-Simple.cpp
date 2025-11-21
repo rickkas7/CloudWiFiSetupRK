@@ -2,7 +2,7 @@
 
 #include "CloudWiFiSetupRK.h"
 
-SerialLogHandler logHandler(LOG_LEVEL_INFO);
+SerialLogHandler logHandler(LOG_LEVEL_TRACE);
 
 SYSTEM_MODE(SEMI_AUTOMATIC);
 
@@ -11,6 +11,8 @@ SYSTEM_THREAD(ENABLED); // System thread defaults to on in 6.2.0 and later and t
 #endif
 
 void setup() {
+    WiFi.on();
+    
     CloudWiFiSetupRK::instance().setup();
 
     Particle.connect();
