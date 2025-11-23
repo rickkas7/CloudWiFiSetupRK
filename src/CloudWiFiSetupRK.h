@@ -155,6 +155,14 @@ public:
     static const char *stringFromSecurityCipher(WLanSecurityCipher cipher);
 
     /**
+     * @brief Converts a BSSID (6 unsigned bytes) to a String in hexadecimal notation
+     * 
+     * @param bssid 
+     * @return String 
+     */
+    static String stringFromBSSID(const uint8_t *bssid);
+
+    /**
      * @brief Fills in a WiFiCredentials object from values in a JSON object
      * 
      * @param dst 

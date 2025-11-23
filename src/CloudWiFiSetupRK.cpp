@@ -215,10 +215,10 @@ void CloudWiFiSetupRK::wiFiCredentialsFromVariant(WiFiCredentials &dst, const Va
         dst.setCipher(securityCipherFromString(src.get("cipher").toString()));
     }
     if (src.has("password")) {
-        dst.setSsid(src.get("password").toString());
+        dst.setPassword(src.get("password").toString());
     }
     if (src.has("channel")) {
-        dst.setChannel(src.get("password").toInt());
+        dst.setChannel(src.get("channel").toInt());
     }
     if (src.has("hidden")) {
         dst.setHidden(src.get("hidden").toBool());
@@ -227,10 +227,18 @@ void CloudWiFiSetupRK::wiFiCredentialsFromVariant(WiFiCredentials &dst, const Va
         dst.setValidate(src.get("validate").toBool());
     }
     
-
     // There are a bunch of Enterprise Wi-Fi options that aren't included here since they're not supported on any current devices
     // but could be added in the future if desired.
 }
+
+// [static]
+String CloudWiFiSetupRK::stringFromBSSID(const uint8_t *bssid) {
+    char temp[20];
+    snprintf(temp, sizeof(temp) - 1, "%02x:%02x:%02x:%02x:%02x:%02x", bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5]);
+
+    return String(temp);
+}
+
 
 // [static]
 Variant CloudWiFiSetupRK::variantFromWiFiAccessPoint(const WiFiAccessPoint &src) {
@@ -238,9 +246,7 @@ Variant CloudWiFiSetupRK::variantFromWiFiAccessPoint(const WiFiAccessPoint &src)
 
     result.set("ssid", src.ssid);
     
-    char bssid[20];
-    snprintf(bssid, sizeof(bssid) - 1, "%02x:%02x:%02x:%02x:%02x:%02x", src.bssid[0], src.bssid[1], src.bssid[2], src.bssid[3], src.bssid[4], src.bssid[5]);
-    result.set("bssid", bssid);
+    result.set("bssid", stringFromBSSID(src.bssid));
 
     if (src.security != WLAN_SEC_NOT_SET) {
         result.set("security", stringFromWLanSecurityType(src.security));
@@ -442,8 +448,11 @@ int CloudWiFiSetupRK::functionHandler(String cmd) {
         if (reqObj.has(jsonKey)) {
             WiFiCredentials credStruct;
             Variant credVariant = reqObj.get(jsonKey);
+            String ssid = credVariant.get("ssid").toString();
+            _log.info("setCredentials ssid=%s", ssid.c_str());
+
             wiFiCredentialsFromVariant(credStruct, credVariant);
-            bool bResult = WiFi.setCredentials(credStruct);
+            bool bResult = WiFi.setCredentials(ssid, credStruct);
             if (bResult) {
                 result = SYSTEM_ERROR_NONE; // 0
             }
@@ -468,8 +477,26 @@ int CloudWiFiSetupRK::functionHandler(String cmd) {
     }
     else
     if (op == "wifiStatus") { // Publish current Wi-Fi status
+        Variant obj;
+
+        bool ready = WiFi.ready();
+        obj.set("ready", ready);
+        if (ready) {
+            obj.set("SSID", WiFi.SSID());
+            obj.set("localIP", WiFi.localIP().toString());
+
+            uint8_t bssid[6];
+            WiFi.BSSID(bssid);
+            obj.set("BSSID", stringFromBSSID(bssid));
+        }
+
+        queueToPublish("wifiStatus", obj);
+
         result = SYSTEM_ERROR_NONE; // 0
         _log.trace("wifiStatus result=%d", result);
+    }
+    else {
+        _log.trace("unknown op=%s", op.c_str());            
     }
 
 
