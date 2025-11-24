@@ -192,6 +192,7 @@ public:
     static const int networkOpWiFiConnect = 2;
     static const int networkOpCloudDisconnect = 3;
     static const int networkOpCloudConnect = 4;
+    static const int networkOpWait2s = 5;
 
 
 protected:
@@ -287,7 +288,6 @@ protected:
     CloudEvent event;
 
     bool lastWiFiReady = false;
-    bool enableDeviceLogs = false;
 
     /**
      * @brief State handler function for publishing data, serviced from worker thread
@@ -295,6 +295,16 @@ protected:
     std::function<void(CloudWiFiSetupRK&)> publishStateHandler = &CloudWiFiSetupRK::statePublishIdle;
 
     unsigned long publishStateTime = 0;
+
+    void stateNetworkOpIdle();
+    void stateNetworkOpWait2s();
+    void stateNetworkOpWaitWiFiDisconnected();
+    void stateNetworkOpWaitCloudDisconnected();
+
+
+    std::function<void(CloudWiFiSetupRK&)> networkOpStateHandler = &CloudWiFiSetupRK::stateNetworkOpIdle;
+
+    unsigned long networkOpStateTime = 0;
 
     /**
      * @brief Name of the function to use for control. Set using withFunctionName().

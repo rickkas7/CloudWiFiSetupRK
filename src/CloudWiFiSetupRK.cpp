@@ -1,5 +1,4 @@
 #include "CloudWiFiSetupRK.h"
-#include "LogRecorder.h"
 
 CloudWiFiSetupRK *CloudWiFiSetupRK::_instance;
 
@@ -25,10 +24,6 @@ void CloudWiFiSetupRK::setup() {
     if (eventPrefix.length() == 0) {
         eventPrefix = System.deviceID() + String("/wifiSetup/");
     }
-
-    LogRecorder::instance()
-        .withLogLevel(LOG_LEVEL_TRACE)
-        .setup();
 
     thread = new Thread("CloudWiFiSetupRK", [this]() { return threadFunction(); }, OS_THREAD_PRIORITY_DEFAULT, 3072);
 
@@ -293,6 +288,7 @@ os_thread_return_t CloudWiFiSetupRK::threadFunction(void) {
                 lastWiFiReady = true;
 
                 // Transitioned to ready
+                _log.info("Transition to WiFi.ready");
                 publishWiFiStatus();
             }
         }
@@ -301,45 +297,17 @@ os_thread_return_t CloudWiFiSetupRK::threadFunction(void) {
                 lastWiFiReady = false;
 
                 // Transitioned to not ready
+                _log.info("Transition to not WiFi.ready");
                 publishWiFiStatus();
             }
         }
 
-        if (enableDeviceLogs) {
-            Variant array;
-            if (LogRecorder::instance().readLogData(array, 1000)) {
-                // Has logs
-                queueToPublish("deviceLogs", array);
-            }
-        }
-
-        if (!networkOpQueue.isEmpty()) {
-            int op = networkOpQueue.takeFirst();
-            switch(op) {
-                case networkOpWiFiDisconnect:
-                    WiFi.disconnect();
-                    waitForNot(WiFi.ready, 10000);
-                    break;
-
-                case networkOpWiFiConnect:
-                    WiFi.connect();
-                    break;
-
-                case networkOpCloudDisconnect:
-                    Particle.disconnect();
-                    waitFor(Particle.disconnected, 10000);
-                    break;
-
-                case networkOpCloudConnect:
-                    Particle.connect();
-                    break;
-
-            }
-        }
+        networkOpStateHandler(*this);
 
         delay(1);
     }
 }
+
 
 void CloudWiFiSetupRK::publishWiFiStatus() {
     Variant obj;
@@ -441,6 +409,71 @@ void CloudWiFiSetupRK::statePublishWaitRetry() {
     }
 }
 
+// 
+// network op state handlers
+//
+void CloudWiFiSetupRK::stateNetworkOpIdle() {
+    if (networkOpQueue.isEmpty()) {
+        return;
+    }
+
+    int op = networkOpQueue.takeFirst();
+    switch(op) {
+        case networkOpWiFiDisconnect:
+            _log.info("networkOpWiFiDisconnect");
+            WiFi.disconnect();
+            networkOpStateHandler = &CloudWiFiSetupRK::stateNetworkOpWaitWiFiDisconnected;
+            break;
+
+        case networkOpWiFiConnect:
+            _log.info("networkOpWiFiConnect");
+            WiFi.connect();
+            break;
+
+        case networkOpCloudDisconnect:
+            _log.info("networkOpCloudDisconnect");
+            Particle.disconnect();
+            networkOpStateHandler = &CloudWiFiSetupRK::stateNetworkOpWaitCloudDisconnected;
+            break;
+
+        case networkOpCloudConnect:
+            _log.info("networkOpCloudConnect");
+            Particle.connect();
+            break;
+
+        case networkOpWait2s:
+            _log.info("networkOpWait2s");
+            networkOpStateTime = millis();
+            networkOpStateHandler = &CloudWiFiSetupRK::stateNetworkOpWait2s;
+            break;
+
+    }
+}
+
+void CloudWiFiSetupRK::stateNetworkOpWait2s() {
+    if (millis() - networkOpStateTime < 2000) {
+        return;
+    }
+
+    networkOpStateHandler = &CloudWiFiSetupRK::stateNetworkOpIdle;
+}
+
+void CloudWiFiSetupRK::stateNetworkOpWaitWiFiDisconnected() {
+    if (WiFi.ready()) {
+        return;
+    }
+
+    networkOpStateHandler = &CloudWiFiSetupRK::stateNetworkOpIdle;
+}
+void CloudWiFiSetupRK::stateNetworkOpWaitCloudDisconnected() {
+    if (!Particle.disconnected()) {
+        return;
+    }
+
+    networkOpStateHandler = &CloudWiFiSetupRK::stateNetworkOpIdle;
+}
+
+
 
 int CloudWiFiSetupRK::functionHandler(String cmd) {
     int result = SYSTEM_ERROR_NOT_SUPPORTED;
@@ -516,6 +549,7 @@ int CloudWiFiSetupRK::functionHandler(String cmd) {
             if (bResult) {
                 result = SYSTEM_ERROR_NONE; // 0
 
+                networkOpQueue.append(networkOpWait2s);
                 networkOpQueue.append(networkOpWiFiDisconnect);
                 networkOpQueue.append(networkOpWiFiConnect);
             }
@@ -533,7 +567,13 @@ int CloudWiFiSetupRK::functionHandler(String cmd) {
         result = WiFi.clearCredentials();
         _log.trace("clearCredentials result=%d", result);
 
-        networkOpQueue.append(networkOpWiFiDisconnect);
+        if (WiFi.ready()) {
+            // Disconnect and reset ACM
+            networkOpQueue.append(networkOpCloudDisconnect);
+            networkOpQueue.append(networkOpWiFiDisconnect);
+            networkOpQueue.append(networkOpCloudConnect);
+        }
+
     }
     else
     if (op == "end") { // Stop publishing events (also happens automatically after time)
@@ -546,14 +586,6 @@ int CloudWiFiSetupRK::functionHandler(String cmd) {
 
         result = SYSTEM_ERROR_NONE; // 0
         _log.trace("wifiStatus result=%d", result);
-    }
-    else
-    if (op == "enableDeviceLogs") {
-        enableDeviceLogs = reqObj.has("enable") && reqObj.get("enable").toBool();
-        LogRecorder::instance().setEnabled(enableDeviceLogs);
-
-        result = SYSTEM_ERROR_NONE; // 0
-        _log.trace("enableDeviceLogs enable=%d result=%d", (int)enableDeviceLogs, result);
     }
     else {
         _log.trace("unknown op=%s", op.c_str());            
