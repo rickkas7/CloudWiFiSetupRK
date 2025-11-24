@@ -31,3 +31,12 @@ The configuration tool can be found in the Particle docs at [Cloud Wi-Fi config]
 
 
 
+## Version history
+
+### 0.0.2 (2025-11-24)
+
+- Add connectionInterface
+
+### 0.0.1 (2025-11-24)
+
+- Initial version

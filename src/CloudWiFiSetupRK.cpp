@@ -321,6 +321,16 @@ void CloudWiFiSetupRK::publishWiFiStatus() {
         uint8_t bssid[6];
         WiFi.BSSID(bssid);
         obj.set("BSSID", stringFromBSSID(bssid));
+
+        const char *connectionInterface = "unknown";
+        if (Particle.connectionInterface() == WiFi) {
+            connectionInterface = "WiFi";
+        } else if (Particle.connectionInterface() == Cellular) {
+            connectionInterface = "Cellular";
+        } else if (Particle.connectionInterface() == Ethernet) {
+            connectionInterface = "Eternet";
+        }
+        obj.set("connectionInterface", connectionInterface);
     }
 
     queueToPublish("wifiStatus", obj);    
