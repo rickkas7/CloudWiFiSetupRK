@@ -182,6 +182,17 @@ public:
 
     static void networkInterfaceConfigFromVariant(NetworkInterfaceConfig &dst, const Variant &src);
 
+    /**
+     * @brief 
+     * 
+     */
+    void publishWiFiStatus();
+
+    static const int networkOpWiFiDisconnect = 1;
+    static const int networkOpWiFiConnect = 2;
+    static const int networkOpCloudDisconnect = 3;
+    static const int networkOpCloudConnect = 4;
+
 
 protected:
     /**
@@ -205,6 +216,7 @@ protected:
      * This class is a singleton and cannot be copied
      */
     CloudWiFiSetupRK& operator=(const CloudWiFiSetupRK&) = delete;
+
 
     /**
      * @brief State machine handler when idle
@@ -248,6 +260,12 @@ protected:
     Vector<EventSuffixAndData> toPublish;
 
     /**
+     * @brief 
+     * 
+     */
+    Vector<int> networkOpQueue;
+
+    /**
      * @brief Worker thread instance class
      * 
      * This is initialized in setup() so make sure you call the setup() method from the global application setup.
@@ -269,6 +287,7 @@ protected:
     CloudEvent event;
 
     bool lastWiFiReady = false;
+    bool enableDeviceLogs = false;
 
     /**
      * @brief State handler function for publishing data, serviced from worker thread
