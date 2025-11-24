@@ -14,9 +14,12 @@
  */
 class CloudWiFiSetupRK {
 public:
+    /**
+     * @brief Structure for storing event data to be sent later
+     */
     struct EventSuffixAndData {
-        String eventNameSuffix;
-        Variant eventData;
+        String eventNameSuffix; //!< Added to end of eventPrefix to form event name
+        Variant eventData; //!< Event data payload
     };
 
     /**
@@ -98,7 +101,7 @@ public:
     /**
      * @brief Convert a string representation of a security type to a SecurityType
      * 
-     * @param str 
+     * @param str A string like WPA2, see below.
      * @return SecurityType 
      * 
      * Strings are: UNSEC, WEP, WPA, WPA2, WPA_ENTERPRISE, WPA2_ENTERPRISE, WPA3.
@@ -110,13 +113,22 @@ public:
      * @brief Convert a SecurityType to a string
      * 
      * @param securityType 
-     * @return const char* 
+     * @return const char* A string like WPA2, see below.
      * 
      * Strings are: UNSEC, WEP, WPA, WPA2, WPA_ENTERPRISE, WPA2_ENTERPRISE, WPA3.
      * Not all security types are supported on all device platforms.
      */
     static const char *stringFromSecurityType(SecurityType securityType);
 
+    /**
+     * @brief Convert a WLanSecurityType to a string
+     * 
+     * @param securityType 
+     * @return const char* 
+     * 
+     * Strings are: UNSEC, WEP, WPA, WPA2, WPA_ENTERPRISE, WPA2_ENTERPRISE, WPA3.
+     * Not all security types are supported on all device platforms.
+     */
     static const char *stringFromWLanSecurityType(WLanSecurityType securityType);
 
     /**
@@ -157,7 +169,7 @@ public:
     /**
      * @brief Converts a BSSID (6 unsigned bytes) to a String in hexadecimal notation
      * 
-     * @param bssid 
+     * @param bssid Pointer to 6 unsigned bytes (MAC address)
      * @return String 
      */
     static String stringFromBSSID(const uint8_t *bssid);
@@ -165,34 +177,43 @@ public:
     /**
      * @brief Fills in a WiFiCredentials object from values in a JSON object
      * 
-     * @param dst 
-     * @param src 
+     * @param dst Filled in with values
+     * @param src The source of the values
+     * 
+     * Supported keys: ssid, cipher, password, channel, hidden, validate
      */
     static void wiFiCredentialsFromVariant(WiFiCredentials &dst, const Variant &src);
 
 
     /**
-     * @brief 
+     * @brief Convert a WiFiAccessPoint object to JSON
      * 
      * @param src 
      * @return Variant 
+     * 
+     * The following keys are included if set: ssid, bssid, security, cipher, channel, rssi, maxDataRate
+     * 
      */
     static Variant variantFromWiFiAccessPoint(const WiFiAccessPoint &src);
 
-
+    /**
+     * @brief Not currently implemented
+     * 
+     * @param dst 
+     * @param src 
+     */
     static void networkInterfaceConfigFromVariant(NetworkInterfaceConfig &dst, const Variant &src);
 
     /**
-     * @brief 
-     * 
+     * @brief Publish Wi-Fi status from the worker thread
      */
     void publishWiFiStatus();
 
-    static const int networkOpWiFiDisconnect = 1;
-    static const int networkOpWiFiConnect = 2;
-    static const int networkOpCloudDisconnect = 3;
-    static const int networkOpCloudConnect = 4;
-    static const int networkOpWait2s = 5;
+    static const int networkOpWiFiDisconnect = 1; //!< Do WiFi.disconnect() and wait for completion
+    static const int networkOpWiFiConnect = 2; //!< Do WiFi.connect()
+    static const int networkOpCloudDisconnect = 3; //!< Do Particle.disconnect() and wait for completion
+    static const int networkOpCloudConnect = 4; //!< Do Particle.connect()
+    static const int networkOpWait2s = 5; //!< Wait 2 seconds before doing next operation
 
 
 protected:
@@ -224,10 +245,19 @@ protected:
      */
     void statePublishIdle();
 
+    /**
+     * @brief Waits for rate limiting if necessary
+     */
     void statePublishWaitReady();
 
+    /**
+     * @brief Wait until publish completes
+     */
     void statePublishWaitPublished();
 
+    /**
+     * @brief Wait to retry a failed operation
+     */
     void statePublishWaitRetry();
 
 
@@ -261,8 +291,7 @@ protected:
     Vector<EventSuffixAndData> toPublish;
 
     /**
-     * @brief 
-     * 
+     * @brief Queue of network operations like networkOpWiFiDisconnect to execute asynchronously
      */
     Vector<int> networkOpQueue;
 
@@ -287,6 +316,9 @@ protected:
      */
     CloudEvent event;
 
+    /**
+     * @brief Last state of WiFi.ready(), used to detect transitions
+     */
     bool lastWiFiReady = false;
 
     /**
@@ -294,16 +326,42 @@ protected:
      */
     std::function<void(CloudWiFiSetupRK&)> publishStateHandler = &CloudWiFiSetupRK::statePublishIdle;
 
+    /**
+     * @brief Used to time publishing functions, millis() value
+     */
     unsigned long publishStateTime = 0;
 
+    /**
+     * @brief Wait until there's an operation in the network operations queue
+     */
     void stateNetworkOpIdle();
+
+    /**
+     * @brief Wait 2 seconds before handling next network operations
+     * 
+     * This is used to allow the current status to be published before bringing down the network. It
+     * prevents the function call result from being lost.
+     */
     void stateNetworkOpWait2s();
+
+    /**
+     * @brief Wait until WiFi.ready() is false
+     */
     void stateNetworkOpWaitWiFiDisconnected();
+
+    /**
+     * @brief Wait until Particle.disconnected() is true
+     */
     void stateNetworkOpWaitCloudDisconnected();
 
-
+    /**
+     * @brief State handler for network operations
+     */
     std::function<void(CloudWiFiSetupRK&)> networkOpStateHandler = &CloudWiFiSetupRK::stateNetworkOpIdle;
 
+    /**
+     * @brief Used to time network operations functions, millis() value
+     */
     unsigned long networkOpStateTime = 0;
 
     /**
